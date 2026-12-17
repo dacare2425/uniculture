@@ -11,7 +11,8 @@
     { id: 'por_hacer', label: 'Por hacer', color: 'var(--text-muted)' },
     { id: 'en_progreso', label: 'En progreso', color: 'var(--blue)' },
     { id: 'en_revision', label: 'En revisión', color: 'var(--amber)' },
-    { id: 'entregado', label: 'Entregado', color: 'var(--green)' }
+    { id: 'entregado', label: 'Entregado', color: 'var(--green)' },
+    { id: 'no_entregado', label: 'No Entregado', color: 'var(--red)' }
   ];
 
   const SUBJECT_COLORS = [
@@ -98,6 +99,20 @@
     if (!y || !m || !d) return null;
     const target = new Date(y, m - 1, d);
     return Math.round((target - today) / (1000 * 60 * 60 * 24));
+  }
+
+  function syncOverdueTasks() {
+    if (!state || !Array.isArray(state.tareas)) return false;
+    let changed = false;
+    for (const t of state.tareas) {
+      const d = daysUntil(t.fecha_limite);
+      const hasGrade = t.calificacion !== null && t.calificacion !== '' && !Number.isNaN(Number(t.calificacion));
+      if (!hasGrade && t.estado_kanban !== 'entregado' && d !== null && d < 0 && t.estado_kanban !== 'no_entregado') {
+        t.estado_kanban = 'no_entregado';
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   function round2(n) {
@@ -202,6 +217,7 @@
     }
 
     state = normalizeState(loaded);
+    syncOverdueTasks();
     saveState();
   }
 
@@ -215,7 +231,7 @@
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state)
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   // ========================================================================
@@ -776,9 +792,9 @@
               <p>No tienes entregas pendientes para los próximos 7 días.</p>
             </div>
           ` : upcoming7.slice(0, 6).map(t => {
-            const sub = getSubject(t.asignatura_id);
-            const blk = t.bloque_id ? state.bloques_evaluacion.find(b => b.id === t.bloque_id) : null;
-            return `
+      const sub = getSubject(t.asignatura_id);
+      const blk = t.bloque_id ? state.bloques_evaluacion.find(b => b.id === t.bloque_id) : null;
+      return `
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
                 <div style="min-width:0;">
                   <div style="font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.titulo)}</div>
@@ -793,7 +809,7 @@
                 </div>
               </div>
             `;
-          }).join('')}
+    }).join('')}
         </div>
 
         <div class="card">
@@ -821,10 +837,10 @@
         ` : `
           <div class="grid-3">
             ${subjects.map(s => {
-              const g = computeSubjectGrades(s.id);
-              const att = computeSubjectAttendance(s.id);
-              const pending = state.tareas.filter(t => t.asignatura_id === s.id && t.estado_kanban !== 'entregado').length;
-              return `
+      const g = computeSubjectGrades(s.id);
+      const att = computeSubjectAttendance(s.id);
+      const pending = state.tareas.filter(t => t.asignatura_id === s.id && t.estado_kanban !== 'entregado').length;
+      return `
                 <div class="card" style="padding:15px;border-top:3px solid ${escapeHtml(s.color_hex)};cursor:pointer;" data-open-subject="${escapeHtml(s.id)}">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
                     <div>
@@ -847,7 +863,7 @@
                   <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">Evaluado: ${g.completedWeight}% de ${g.totalWeight}%</div>
                 </div>
               `;
-            }).join('')}
+    }).join('')}
           </div>
         `}
       </div>
@@ -923,8 +939,12 @@
       </div>
     `;
 
-    if (mode === 'kanban') {
-      const colsHtml = KANBAN_COLS.map((col, colIdx) => {
+if (mode === 'kanban') {
+      const visibleCols = KANBAN_COLS.filter(col =>
+        col.id !== 'no_entregado' || tasks.some(t => t.estado_kanban === 'no_entregado')
+      );
+
+      const colsHtml = visibleCols.map((col, colIdx) => {
         const colTasks = tasks.filter(t => t.estado_kanban === col.id);
         return `
           <div class="kanban-col" data-kanban-col="${col.id}">
@@ -954,9 +974,9 @@
                       ${t.calificacion !== null && t.calificacion !== '' ? `<span class="badge badge-green">Nota: ${Number(t.calificacion).toFixed(2)}</span>` : ''}
                     </div>
                     <div class="kanban-quick-move">
-                      ${colIdx > 0 ? `<button class="btn btn-xs btn-ghost" data-move-task="${escapeHtml(t.id)}" data-move-to="${KANBAN_COLS[colIdx - 1].id}" title="Mover a ${KANBAN_COLS[colIdx - 1].label}">◀</button>` : ''}
+                      ${colIdx > 0 ? `<button class="btn btn-xs btn-ghost" data-move-task="${escapeHtml(t.id)}" data-move-to="${visibleCols[colIdx - 1].id}" title="Mover a ${visibleCols[colIdx - 1].label}">◀</button>` : ''}
                       <span style="flex:1;font-size:11px;color:var(--text-muted);align-self:center;">Prioridad ${t.prioridad}</span>
-                      ${colIdx < KANBAN_COLS.length - 1 ? `<button class="btn btn-xs btn-ghost" data-move-task="${escapeHtml(t.id)}" data-move-to="${KANBAN_COLS[colIdx + 1].id}" title="Mover a ${KANBAN_COLS[colIdx + 1].label}">▶</button>` : ''}
+                      ${colIdx < visibleCols.length - 1 ? `<button class="btn btn-xs btn-ghost" data-move-task="${escapeHtml(t.id)}" data-move-to="${visibleCols[colIdx + 1].id}" title="Mover a ${visibleCols[colIdx + 1].label}">▶</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -1003,9 +1023,9 @@
               </thead>
               <tbody>
                 ${sorted.map(t => {
-                  const sub = getSubject(t.asignatura_id);
-                  const blk = t.bloque_id ? state.bloques_evaluacion.find(b => b.id === t.bloque_id) : null;
-                  return `
+        const sub = getSubject(t.asignatura_id);
+        const blk = t.bloque_id ? state.bloques_evaluacion.find(b => b.id === t.bloque_id) : null;
+        return `
                     <tr>
                       <td>
                         <div style="font-weight:600;">${escapeHtml(t.titulo)}</div>
@@ -1028,7 +1048,7 @@
                       </td>
                     </tr>
                   `;
-                }).join('')}
+      }).join('')}
               </tbody>
             </table>
           `}
@@ -1196,11 +1216,13 @@
             <span style="font-size:10px;opacity:0.6;">+</span>
           </div>
           ${dayTasks.map(t => {
-            const sub = getSubject(t.asignatura_id);
-            const color = sub ? sub.color_hex : 'var(--accent)';
-            const sourcePrefix = t.source === 'canvas' ? '<span class="canvas-tag">C</span> ' : '';
-            return `<div class="calendar-pill ${t.estado_kanban === 'entregado' ? 'done' : ''}" style="background:${escapeHtml(color)};" data-cal-task="${escapeHtml(t.id)}" title="${escapeHtml(t.titulo)}">${sourcePrefix}${escapeHtml(t.titulo)}</div>`;
-          }).join('')}
+        const sub = getSubject(t.asignatura_id);
+        const color = t.estado_kanban === 'no_entregado'
+          ? 'var(--red)'
+          : (sub ? sub.color_hex : 'var(--accent)');
+        const sourcePrefix = t.source === 'canvas' ? '<span class="canvas-tag">C</span> ' : '';
+        return `<div class="calendar-pill ${t.estado_kanban === 'entregado' ? 'done' : ''}" style="background:${escapeHtml(color)};" data-cal-task="${escapeHtml(t.id)}" title="${escapeHtml(t.titulo)}">${sourcePrefix}${escapeHtml(t.titulo)}</div>`;
+      }).join('')}
         </div>
       `);
     }
@@ -1283,14 +1305,14 @@
           </thead>
           <tbody>
             ${state.asignaturas.map(s => {
-              const g = computeSubjectGrades(s.id);
-              const statusBadge = g.blockingFailures.length > 0
-                ? `<span class="badge badge-red">Bloqueada (&lt; mín)</span>`
-                : g.totalWeight !== 100
-                  ? `<span class="badge badge-amber">Pesos: ${g.totalWeight}%</span>`
-                  : `<span class="badge badge-green">OK</span>`;
+      const g = computeSubjectGrades(s.id);
+      const statusBadge = g.blockingFailures.length > 0
+        ? `<span class="badge badge-red">Bloqueada (&lt; mín)</span>`
+        : g.totalWeight !== 100
+          ? `<span class="badge badge-amber">Pesos: ${g.totalWeight}%</span>`
+          : `<span class="badge badge-green">OK</span>`;
 
-              return `
+      return `
                 <tr>
                   <td>
                     <div style="display:flex;align-items:center;gap:8px;font-weight:600;">
@@ -1314,7 +1336,7 @@
                   </td>
                 </tr>
               `;
-            }).join('')}
+    }).join('')}
           </tbody>
         </table>
       </div>
@@ -1446,8 +1468,8 @@
               </thead>
               <tbody>
                 ${state.sesiones_pomodoro.slice(0, 12).map(s => {
-                  const sub = s.asignatura_id ? getSubject(s.asignatura_id) : null;
-                  return `
+      const sub = s.asignatura_id ? getSubject(s.asignatura_id) : null;
+      return `
                     <tr>
                       <td>${formatDateShort(s.fecha)}</td>
                       <td>${sub ? `<span class="badge badge-neutral"><span class="subject-dot" style="background:${escapeHtml(sub.color_hex)}"></span>${escapeHtml(sub.nombre)}</span>` : 'Estudio general'}</td>
@@ -1455,7 +1477,7 @@
                       <td style="text-align:right;"><button class="btn btn-xs btn-ghost" data-del-pomo="${escapeHtml(s.id)}">✕</button></td>
                     </tr>
                   `;
-                }).join('')}
+    }).join('')}
               </tbody>
             </table>
           `}
@@ -2069,17 +2091,17 @@
             </thead>
             <tbody>
               ${real.blockDetails.map(d => {
-                const simVal = ui.whatIfGrades[d.block.id] ?? '';
-                return `
+      const simVal = ui.whatIfGrades[d.block.id] ?? '';
+      return `
                   <tr>
                     <td><strong>${escapeHtml(d.block.nombre)}</strong></td>
                     <td><span class="badge badge-blue">${d.weight}%</span></td>
                     <td>${d.minReq !== null ? `<span class="badge badge-amber">≥ ${d.minReq.toFixed(1)}</span>` : '<span style="color:var(--text-muted);">Sin mínimo</span>'}</td>
                     <td>
                       ${d.gradedTasks.length > 0
-                        ? d.gradedTasks.map(t => `<div style="font-size:12px;">${escapeHtml(t.titulo)}: <strong>${Number(t.calificacion).toFixed(2)}</strong></div>`).join('')
-                        : `<span style="font-size:12px;color:var(--text-muted);">${d.linkedTasks.length} sin calificar</span>`
-                      }
+          ? d.gradedTasks.map(t => `<div style="font-size:12px;">${escapeHtml(t.titulo)}: <strong>${Number(t.calificacion).toFixed(2)}</strong></div>`).join('')
+          : `<span style="font-size:12px;color:var(--text-muted);">${d.linkedTasks.length} sin calificar</span>`
+        }
                     </td>
                     <td>
                       <strong style="color:${d.failsMin ? 'var(--red)' : d.avg !== null ? 'var(--green)' : 'var(--text-muted)'}">
@@ -2088,9 +2110,9 @@
                     </td>
                     <td>
                       ${d.avg === null
-                        ? `<input type="number" step="0.1" min="0" max="10" class="input" style="width:92px;padding:4px 8px;" placeholder="0 - 10" value="${escapeHtml(simVal)}" data-whatif="${escapeHtml(d.block.id)}" />`
-                        : `<span style="font-size:12px;color:var(--text-muted);">Ya evaluado</span>`
-                      }
+          ? `<input type="number" step="0.1" min="0" max="10" class="input" style="width:92px;padding:4px 8px;" placeholder="0 - 10" value="${escapeHtml(simVal)}" data-whatif="${escapeHtml(d.block.id)}" />`
+          : `<span style="font-size:12px;color:var(--text-muted);">Ya evaluado</span>`
+        }
                     </td>
                     <td style="text-align:right;white-space:nowrap;">
                       <button class="btn btn-xs" data-edit-block="${escapeHtml(d.block.id)}">Editar</button>
@@ -2098,7 +2120,7 @@
                     </td>
                   </tr>
                 `;
-              }).join('')}
+    }).join('')}
             </tbody>
           </table>
         `}
@@ -2123,7 +2145,7 @@
         const nextInp = container.querySelector(`[data-whatif="${id}"]`);
         if (nextInp) {
           nextInp.focus();
-          try { nextInp.setSelectionRange(pos, pos); } catch {}
+          try { nextInp.setSelectionRange(pos, pos); } catch { }
         }
       });
     });
@@ -2511,10 +2533,17 @@
         document.getElementById('btnSaveTaskModal').onclick = () => {
           const titulo = document.getElementById('taskTitulo').value.trim();
           if (!titulo) { toast('Introduce un título para la entrega', 'error'); return; }
+          const fechaLimite = document.getElementById('taskFecha').value || null;
           const notaRaw = document.getElementById('taskNota').value.trim();
           const calificacion = notaRaw === '' ? null : Math.max(0, Math.min(10, Number(notaRaw)));
           let estado = document.getElementById('taskEstado').value;
-          if (calificacion !== null && !existing) estado = 'entregado';
+          if (calificacion !== null && !existing) {
+            estado = 'entregado';
+          } else if (calificacion === null && fechaLimite && daysUntil(fechaLimite) < 0 && !existing && estado === 'por_hacer') {
+            estado = 'no_entregado';
+          } else if (existing && existing.estado_kanban === 'no_entregado' && fechaLimite && daysUntil(fechaLimite) >= 0 && estado === 'no_entregado') {
+            estado = 'por_hacer';
+          }
 
           const payload = {
             id: existing ? existing.id : uid('tar'),
@@ -2526,7 +2555,7 @@
             descripcion: document.getElementById('taskDesc').value.trim(),
             estado_kanban: estado,
             prioridad: document.getElementById('taskPrio').value,
-            fecha_limite: document.getElementById('taskFecha').value || null,
+            fecha_limite: fechaLimite,
             calificacion
           };
 
@@ -2718,7 +2747,7 @@
               return;
             }
 
-state.settings.canvasConfig = { canvasUrl, token };
+            state.settings.canvasConfig = { canvasUrl, token };
 
             let added = 0;
             let updated = 0;
@@ -2788,12 +2817,14 @@ state.settings.canvasConfig = { canvasUrl, token };
               const subj = ensureSubject(item.curso_nombre, item.curso_codigo);
               const matchedBlock = item.canvas_group_id
                 ? state.bloques_evaluacion.find(
-                    b => b.asignatura_id === subj.id && b.canvas_group_id === item.canvas_group_id
-                  )
+                  b => b.asignatura_id === subj.id && b.canvas_group_id === item.canvas_group_id
+                )
                 : state.bloques_evaluacion.find(b => b.asignatura_id === subj.id);
 
               const bloqueId = matchedBlock ? matchedBlock.id : null;
               const existing = state.tareas.find(t => t.canvas_id === item.canvas_id);
+
+              const isOverdue = Boolean(item.fecha_limite && daysUntil(item.fecha_limite) < 0);
 
               if (existing) {
                 existing.titulo = item.titulo;
@@ -2803,8 +2834,12 @@ state.settings.canvasConfig = { canvasUrl, token };
                 if (item.calificacion !== null) {
                   existing.calificacion = item.calificacion;
                   existing.estado_kanban = 'entregado';
-                } else if (item.entregado && existing.estado_kanban === 'por_hacer') {
+                } else if (item.entregado && existing.estado_kanban !== 'entregado') {
                   existing.estado_kanban = 'entregado';
+                } else if (!item.entregado && isOverdue && existing.estado_kanban !== 'entregado') {
+                  existing.estado_kanban = 'no_entregado';
+                } else if (existing.estado_kanban === 'no_entregado' && !isOverdue) {
+                  existing.estado_kanban = 'por_hacer';
                 }
                 updated++;
               } else {
@@ -2816,7 +2851,9 @@ state.settings.canvasConfig = { canvasUrl, token };
                   bloque_id: bloqueId,
                   titulo: item.titulo,
                   descripcion: item.descripcion || '',
-                  estado_kanban: item.entregado || item.calificacion !== null ? 'entregado' : 'por_hacer',
+                  estado_kanban: item.entregado || item.calificacion !== null
+                    ? 'entregado'
+                    : (isOverdue ? 'no_entregado' : 'por_hacer'),
                   prioridad: 'alta',
                   fecha_limite: item.fecha_limite,
                   calificacion: item.calificacion
@@ -2872,6 +2909,7 @@ state.settings.canvasConfig = { canvasUrl, token };
         try {
           const parsed = JSON.parse(String(reader.result));
           state = normalizeState(parsed);
+          syncOverdueTasks();
           saveState();
           toast('Copia de seguridad importada', 'success');
           renderAll();
