@@ -116,6 +116,7 @@ app.post('/api/canvas/sync', async (req, res) => {
 
     // Cursos y espacios institucionales de Canvas que no se deben importar
     const IGNORED_CANVAS_COURSES = [
+      'grado en ingenieria informatica',
       'orientacion educativa, diversidad e inclusion valencia',
       'orientacion educativa, diversidad e inclusion valencia online',
       'school of life',
