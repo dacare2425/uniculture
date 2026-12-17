@@ -2718,23 +2718,22 @@
               return;
             }
 
-            state.settings.canvasConfig = { canvasUrl, token };
+state.settings.canvasConfig = { canvasUrl, token };
 
             let added = 0;
             let updated = 0;
 
-            for (const item of data.tasks) {
-              // 1. Buscar asignatura existente por código o nombre, o crearla automáticamente
+            function ensureSubject(courseName, courseCode) {
               let subj = state.asignaturas.find(a =>
-                a.nombre.toLowerCase() === item.curso_nombre.toLowerCase() ||
-                (item.curso_codigo && a.codigo && a.codigo.toLowerCase() === item.curso_codigo.toLowerCase())
+                a.nombre.toLowerCase() === courseName.toLowerCase() ||
+                (courseCode && a.codigo && a.codigo.toLowerCase() === courseCode.toLowerCase())
               );
 
               if (!subj) {
                 subj = {
                   id: uid('asig'),
-                  nombre: item.curso_nombre,
-                  codigo: item.curso_codigo || 'CANVAS',
+                  nombre: courseName,
+                  codigo: courseCode || 'CANVAS',
                   profesor: '',
                   creditos: 6,
                   color_hex: SUBJECT_COLORS[state.asignaturas.length % SUBJECT_COLORS.length],
@@ -2744,17 +2743,62 @@
                   nota_objetivo: 5.0
                 };
                 state.asignaturas.push(subj);
-                state.bloques_evaluacion.push(
-                  { id: uid('blq'), asignatura_id: subj.id, nombre: 'Evaluación Continua', peso_pct: 40, nota_minima_bloque: null },
-                  { id: uid('blq'), asignatura_id: subj.id, nombre: 'Examen Final', peso_pct: 60, nota_minima_bloque: 4.0 }
-                );
               }
+              return subj;
+            }
 
-              // 2. Insertar o actualizar tarea sin duplicar (idempotente por canvas_id)
+            // 1. Sincronizar bloques de evaluación reales desde Canvas (assignment_groups)
+            const canvasGroups = Array.isArray(data.groups) ? data.groups : [];
+            const groupsBySubj = new Map();
+
+            for (const grp of canvasGroups) {
+              const subj = ensureSubject(grp.curso_nombre, grp.curso_codigo);
+              if (!groupsBySubj.has(subj.id)) groupsBySubj.set(subj.id, []);
+              groupsBySubj.get(subj.id).push(grp);
+            }
+
+            for (const [subjId, grps] of groupsBySubj.entries()) {
+              const sumWeights = grps.reduce((acc, g) => acc + (Number(g.peso_pct) || 0), 0);
+              const fallbackWeight = grps.length > 0 ? Math.round((100 / grps.length) * 100) / 100 : 100;
+
+              for (const g of grps) {
+                const pesoFinal = sumWeights > 0 ? Number(g.peso_pct) : fallbackWeight;
+                const existingBlk = state.bloques_evaluacion.find(
+                  b => b.asignatura_id === subjId && b.canvas_group_id === g.canvas_group_id
+                );
+
+                if (existingBlk) {
+                  existingBlk.nombre = g.nombre;
+                  existingBlk.peso_pct = pesoFinal;
+                } else {
+                  state.bloques_evaluacion.push({
+                    id: uid('blq'),
+                    canvas_group_id: g.canvas_group_id,
+                    asignatura_id: subjId,
+                    nombre: g.nombre,
+                    peso_pct: pesoFinal,
+                    nota_minima_bloque: null
+                  });
+                }
+              }
+            }
+
+            // 2. Sincronizar tareas y calificaciones vinculándolas a su bloque
+            for (const item of data.tasks) {
+              const subj = ensureSubject(item.curso_nombre, item.curso_codigo);
+              const matchedBlock = item.canvas_group_id
+                ? state.bloques_evaluacion.find(
+                    b => b.asignatura_id === subj.id && b.canvas_group_id === item.canvas_group_id
+                  )
+                : state.bloques_evaluacion.find(b => b.asignatura_id === subj.id);
+
+              const bloqueId = matchedBlock ? matchedBlock.id : null;
               const existing = state.tareas.find(t => t.canvas_id === item.canvas_id);
+
               if (existing) {
                 existing.titulo = item.titulo;
                 existing.fecha_limite = item.fecha_limite;
+                if (!existing.bloque_id && bloqueId) existing.bloque_id = bloqueId;
                 if (item.descripcion) existing.descripcion = item.descripcion;
                 if (item.calificacion !== null) {
                   existing.calificacion = item.calificacion;
@@ -2769,10 +2813,10 @@
                   canvas_id: item.canvas_id,
                   source: 'canvas',
                   asignatura_id: subj.id,
-                  bloque_id: null,
+                  bloque_id: bloqueId,
                   titulo: item.titulo,
                   descripcion: item.descripcion || '',
-                  estado_kanban: item.entregado ? 'entregado' : 'por_hacer',
+                  estado_kanban: item.entregado || item.calificacion !== null ? 'entregado' : 'por_hacer',
                   prioridad: 'alta',
                   fecha_limite: item.fecha_limite,
                   calificacion: item.calificacion
